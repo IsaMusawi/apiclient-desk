@@ -1,0 +1,70 @@
+<assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/ASSEMBLY/2.2.0
+                              https://maven.apache.org/xsd/assembly-2.2.0.xsd">
+    <id>portable</id>
+    <formats>
+        <format>zip</format>
+    </formats>
+    <includeBaseDirectory>true</includeBaseDirectory>
+
+    <files>
+        <!-- Fat JAR tunggal -->
+        <file>
+            <source>${project.build.directory}/app.jar</source>
+            <outputDirectory>/</outputDirectory>
+            <destName>app.jar</destName>
+        </file>
+
+        <!-- Launcher Windows (paksa CRLF) -->
+        <file>
+            <source>${project.basedir}/scripts/run.bat</source>
+            <outputDirectory>/</outputDirectory>
+            <destName>run.bat</destName>
+            <lineEnding>dos</lineEnding>
+        </file>
+
+        <!-- Launcher Linux/macOS (paksa LF + executable bit) -->
+        <file>
+            <source>${project.basedir}/scripts/run.sh</source>
+            <outputDirectory>/</outputDirectory>
+            <destName>run.sh</destName>
+            <lineEnding>unix</lineEnding>
+            <fileMode>0755</fileMode>
+        </file>
+
+        <!-- Dokumen lisensi -->
+        <file>
+            <source>${project.basedir}/LICENSE</source>
+            <outputDirectory>/</outputDirectory>
+        </file>
+        <file>
+            <source>${project.basedir}/THIRD_PARTY_NOTICES.txt</source>
+            <outputDirectory>/</outputDirectory>
+        </file>
+    </files>
+
+    <fileSets>
+        <!-- Executable JRE (pertahankan chmod +x) -->
+        <fileSet>
+            <directory>${jlink.output.dir}</directory>
+            <outputDirectory>jre</outputDirectory>
+            <includes>
+                <include>bin/**</include>
+                <include>lib/jspawnhelper</include>
+            </includes>
+            <fileMode>0755</fileMode>
+        </fileSet>
+
+        <!-- Seluruh isi JRE lainnya (conf, lib/modules, legal, dll.) -->
+        <fileSet>
+            <directory>${jlink.output.dir}</directory>
+            <outputDirectory>jre</outputDirectory>
+            <excludes>
+                <exclude>bin/**</exclude>
+                <exclude>lib/jspawnhelper</exclude>
+            </excludes>
+            <fileMode>0644</fileMode>
+        </fileSet>
+    </fileSets>
+</assembly>

@@ -1,0 +1,81 @@
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+=============================================
+
+This distribution of APIClient Desktop includes or depends on the following
+third-party software components and runtime libraries.
+
+-------------------------------------------------------------------------------
+1. Java Runtime Environment — Eclipse Temurin 21 LTS
+-------------------------------------------------------------------------------
+Source:  https://adoptium.net/
+License: GNU General Public License, version 2, with the Classpath Exception
+         (GPLv2+CPE)
+
+Note: The custom minimal JRE bundled in the `jre/` directory is derived from
+Eclipse Temurin 21 LTS via `jlink`. Under the Classpath Exception, linking
+this application with or bundling the unmodified Temurin runtime does not
+impose GPL obligations on the application code itself. Full license texts
+and additional notices are located inside the `jre/legal/` directory (or
+provided with the Temurin distribution).
+
+-------------------------------------------------------------------------------
+2. FlatLaf (com.formdev:flatlaf:3.8)
+-------------------------------------------------------------------------------
+Source:  https://github.com/JFormDesigner/FlatLaf
+License: Apache License, Version 2.0
+
+-------------------------------------------------------------------------------
+3. RSyntaxTextArea (com.fifesoft:rsyntaxtextarea:4.0.2)
+-------------------------------------------------------------------------------
+Source:  https://github.com/bobbylight/RSyntaxTextArea
+License: BSD 3-Clause License
+
+-------------------------------------------------------------------------------
+4. AutoComplete (com.fifesoft:autocomplete:3.3.1)
+-------------------------------------------------------------------------------
+Source:  https://github.com/bobbylight/AutoComplete
+License: BSD 3-Clause License
+
+-------------------------------------------------------------------------------
+5. Apache HttpClient 5 (org.apache.httpcomponents.client5:httpclient5:5.6.4)
+   (including transitive Apache HttpCore 5 dependencies)
+-------------------------------------------------------------------------------
+Source:  https://hc.apache.org/
+License: Apache License, Version 2.0
+
+-------------------------------------------------------------------------------
+6. Jackson Databind (com.fasterxml.jackson.core:jackson-databind:2.21.8)
+   (including jackson-core and jackson-annotations)
+-------------------------------------------------------------------------------
+Source:  https://github.com/FasterXML/jackson
+License: Apache License, Version 2.0
+
+-------------------------------------------------------------------------------
+7. SQLite JDBC Driver (org.xerial:sqlite-jdbc:3.54.1.0)
+-------------------------------------------------------------------------------
+Source:  https://github.com/xerial/sqlite-jdbc
+License: Apache License, Version 2.0
+Note:    Bundles the SQLite C library, which is in the Public Domain.
+
+-------------------------------------------------------------------------------
+8. HdrHistogram (org.hdrhistogram:HdrHistogram:2.2.2)
+-------------------------------------------------------------------------------
+Source:  https://github.com/HdrHistogram/HdrHistogram
+License: Public Domain (CC0 1.0 Universal) / BSD 2-Clause License
+
+-------------------------------------------------------------------------------
+9. SLF4J Simple (org.slf4j:slf4j-simple:2.0.20)
+   (including slf4j-api)
+-------------------------------------------------------------------------------
+Source:  https://www.slf4j.org/
+License: MIT License
+
+-------------------------------------------------------------------------------
+LICENSE SUMMARY REFERENCES
+-------------------------------------------------------------------------------
+* Apache License 2.0:         https://www.apache.org/licenses/LICENSE-2.0
+* MIT License:                https://opensource.org/licenses/MIT
+* BSD 3-Clause License:       https://opensource.org/licenses/BSD-3-Clause
+* BSD 2-Clause License:       https://opensource.org/licenses/BSD-2-Clause
+* CC0 1.0 Universal:          https://creativecommons.org/publicdomain/zero/1.0/
+* GPLv2 with Classpath Exc.:  https://openjdk.org/legal/gplv2+ce.html

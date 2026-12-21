@@ -267,6 +267,36 @@ public final class WorkspaceBridgeFactory {
                     collectRequests(f.folders(), out);
                 }
             }
+
+            @Override
+            public EnvironmentItem loadGlobalEnvironment() {
+                try {
+                    EnvironmentProfile global = collectionRepo.loadGlobalEnvironment();
+                    if (global == null) {
+                        return new EnvironmentItem(EnvironmentProfile.GLOBAL_ID, "Global", List.of());
+                    }
+                    return new EnvironmentItem(EnvironmentProfile.GLOBAL_ID, "Global", global.variables());
+                } catch (IOException ex) {
+                    log.warn("Gagal memuat global environment", ex);
+                    return new EnvironmentItem(EnvironmentProfile.GLOBAL_ID, "Global", List.of());
+                }
+            }
+
+            @Override
+            public void saveGlobalEnvironment(EnvironmentItem env) {
+                EnvironmentProfile profile = new EnvironmentProfile(
+                        EnvironmentProfile.CURRENT_SCHEMA_VERSION,
+                        EnvironmentProfile.GLOBAL_ID,
+                        "Global",
+                        env.variables(),
+                        System.currentTimeMillis()
+                );
+                try {
+                    collectionRepo.saveGlobalEnvironment(profile);
+                } catch (IOException ex) {
+                    log.warn("Gagal menyimpan global environment", ex);
+                }
+            }
         };
     }
 }

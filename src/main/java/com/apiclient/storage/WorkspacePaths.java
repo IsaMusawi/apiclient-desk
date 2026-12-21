@@ -11,6 +11,7 @@ public final class WorkspacePaths {
     private final Path environmentsDir;
     private final Path globalEnvFile;
     private final Path historyDbFile;
+    private final Path workspaceStateFile;
 
     public WorkspacePaths(Path rootDir) {
         this.rootDir = rootDir.toAbsolutePath().normalize();
@@ -18,6 +19,7 @@ public final class WorkspacePaths {
         this.environmentsDir = this.rootDir.resolve("environments");
         this.globalEnvFile = this.rootDir.resolve("global-env.json");
         this.historyDbFile = this.rootDir.resolve("history.db");
+        this.workspaceStateFile = this.rootDir.resolve("workspace-state.json");
     }
 
     public static WorkspacePaths defaultLocation() {
@@ -52,5 +54,9 @@ public final class WorkspacePaths {
 
     public Path historyDbFile() {
         return historyDbFile;
+    }
+
+    public Path workspaceStateFile() {
+        return workspaceStateFile;
     }
 }

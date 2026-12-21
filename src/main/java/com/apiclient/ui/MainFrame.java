@@ -22,6 +22,8 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.apiclient.storage.WorkspaceState;
+import java.awt.Frame;
 
 import javax.swing.AbstractAction;
 import javax.swing.DefaultListModel;
@@ -97,6 +99,7 @@ public class MainFrame extends JFrame {
     private final SecretStore secretStore;
     private final WorkspaceBridge bridge;
     private final AuthMetaStore authMetaStore;
+    private final Path workspaceStateFile;
 
     private final ExecutorService requestExecutor = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "apiclient-http-worker");
@@ -134,31 +137,33 @@ public class MainFrame extends JFrame {
             SecretStore secretStore,
             Path workspaceDir,
             WorkspaceBridge bridge,
-            boolean initialDarkMode
+            WorkspaceState initialState
     ) {
         super("APIClient Desktop");
+        WorkspaceState state = initialState == null ? WorkspaceState.defaults() : initialState;
+
         this.engine = engine;
         this.historyRepository = historyRepository;
         this.secretStore = secretStore;
         this.bridge = bridge;
         this.authMetaStore = new AuthMetaStore(workspaceDir.resolve("auth-meta.json"));
-        this.darkMode = initialDarkMode;
+        this.workspaceStateFile = workspaceDir.resolve("workspace-state.json");
+        this.darkMode = state.darkMode();
 
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         setMinimumSize(new Dimension(980, 640));
-        setSize(1280, 800);
-        setLocationRelativeTo(null);
+        restoreWindowBounds(state);
 
         setJMenuBar(buildMenuBar());
         buildLayout();
         bindEvents();
         installShortcuts();
 
-        refreshEnvironments(null);
+        refreshEnvironments(state.activeEnvironmentId());
         refreshCollectionsTree();
         refreshHistory();
 
-        openNewTab();
+        restoreOpenTabs(state);
         applyTheme(darkMode);
         updateSecretBackendLabel();
     }
@@ -211,6 +216,11 @@ public class MainFrame extends JFrame {
         // Environment
         JMenu envMenu = new JMenu("Environment");
         envMenu.add(menuItem("Kelola Environment...", null, this::showEnvironmentDialog));
+
+        // Tools
+        JMenu toolsMenu = new JMenu("Tools");
+        toolsMenu.add(menuItem("Base64 Encoder / Decoder...", null, () -> Base64ToolDialog.showDialog(this)));
+        menuBar.add(toolsMenu);
 
         // View
         JMenu viewMenu = new JMenu("View");
@@ -1091,11 +1101,16 @@ public class MainFrame extends JFrame {
     // ---- Environments ----
 
     public Map<String, String> getActiveVariables() {
-        EnvOption selected = (EnvOption) envBox.getSelectedItem();
-        if (selected == null || selected.variables() == null) {
-            return Collections.emptyMap();
+        Map<String, String> merged = new LinkedHashMap<>();
+        EnvironmentItem global = bridge.loadGlobalEnvironment();
+        if (global != null) {
+            merged.putAll(global.toMap());
         }
-        return new LinkedHashMap<>(selected.variables());
+        EnvOption selected = (EnvOption) envBox.getSelectedItem();
+        if (selected != null && selected.variables() != null) {
+            merged.putAll(selected.variables());
+        }
+        return merged;
     }
 
     private void refreshEnvironments(String keepEnvId) {
@@ -1152,13 +1167,18 @@ public class MainFrame extends JFrame {
             EnvironmentItem prev = envList.getSelectedValue();
             String prevId = prev == null ? null : prev.id();
             envModel.clear();
+
+            // Selalu tampilkan Global di baris paling atas
+            EnvironmentItem global = bridge.loadGlobalEnvironment();
+            envModel.addElement(new EnvironmentItem("global", "Global (Semua Env)", global.variables()));
+
             int idx = 0;
             List<EnvironmentItem> items = nonNullList(bridge.listEnvironments());
             for (int i = 0; i < items.size(); i++) {
                 EnvironmentItem item = items.get(i);
                 envModel.addElement(item);
                 if (prevId != null && prevId.equals(item.id())) {
-                    idx = i;
+                    idx = i + 1;
                 }
             }
             if (!envModel.isEmpty()) {
@@ -1202,6 +1222,12 @@ public class MainFrame extends JFrame {
             if (sel == null) {
                 return;
             }
+            if ("global".equals(sel.id())) {
+                JOptionPane.showMessageDialog(dialog,
+                        "Global Environment tidak dapat dihapus.",
+                        "Informasi", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
             int confirm = JOptionPane.showConfirmDialog(dialog,
                     "Hapus environment \"" + sel.name() + "\"?", "Hapus", JOptionPane.YES_NO_OPTION);
             if (confirm != JOptionPane.YES_OPTION) {
@@ -1232,10 +1258,17 @@ public class MainFrame extends JFrame {
                 return;
             }
             EnvironmentItem updated = new EnvironmentItem(sel.id(), sel.name(), varModel.getRows());
-            bridge.saveEnvironment(updated);
-            loadList.run();
-            refreshEnvironments(updated.id());
-            setStatus("Variabel environment \"" + updated.name() + "\" tersimpan.");
+            if ("global".equals(sel.id())) {
+                bridge.saveGlobalEnvironment(updated);
+                loadList.run();
+                refreshEnvironments(null);
+                setStatus("Variabel Global Environment tersimpan.");
+            } else {
+                bridge.saveEnvironment(updated);
+                loadList.run();
+                refreshEnvironments(updated.id());
+                setStatus("Variabel environment \"" + updated.name() + "\" tersimpan.");
+            }
         });
 
         JPanel leftBtns = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
@@ -1308,6 +1341,115 @@ public class MainFrame extends JFrame {
         SwingUtilities.updateComponentTreeUI(this);
     }
 
+    private void restoreWindowBounds(WorkspaceState state) {
+        int w = state.windowWidth() != null && state.windowWidth() >= 980 ? state.windowWidth() : 1280;
+        int h = state.windowHeight() != null && state.windowHeight() >= 640 ? state.windowHeight() : 800;
+        setSize(w, h);
+        if (state.windowX() != null && state.windowY() != null) {
+            setLocation(state.windowX(), state.windowY());
+        } else {
+            setLocationRelativeTo(null);
+        }
+        if (state.windowMaximized()) {
+            setExtendedState(getExtendedState() | Frame.MAXIMIZED_BOTH);
+        }
+    }
+
+    private void restoreOpenTabs(WorkspaceState state) {
+        List<WorkspaceState.TabState> savedTabs = state.openTabs();
+        if (savedTabs == null || savedTabs.isEmpty()) {
+            openNewTab();
+            return;
+        }
+        for (WorkspaceState.TabState ts : savedTabs) {
+            RequestTabPanel tab = openNewTab();
+            boolean hasIdentity = ts.collectionId() != null && !ts.collectionId().isBlank()
+                    && ts.requestId() != null && !ts.requestId().isBlank();
+            HttpRequestData reqData = new HttpRequestData(
+                    ts.method() == null ? com.apiclient.core.HttpMethod.GET : ts.method(),
+                    ts.url() == null ? "" : ts.url(),
+                    nonNullList(ts.queryParams()),
+                    nonNullList(ts.headers()),
+                    ts.bodyType() == null ? com.apiclient.core.BodyType.NONE : ts.bodyType(),
+                    ts.rawBody() == null ? "" : ts.rawBody(),
+                    nonNullList(ts.formFields()),
+                    HttpRequestData.DEFAULT_CONNECT_TIMEOUT_SECONDS,
+                    HttpRequestData.DEFAULT_RESPONSE_TIMEOUT_SECONDS,
+                    true
+            );
+            String name = (ts.savedName() != null && !ts.savedName().isBlank()) ? ts.savedName() : "Request";
+            SavedRequest savedReq = SavedRequest.fromRequestData(ts.requestId(), name, reqData);
+            tab.loadSavedRequest(savedReq, ts.collectionId(), ts.folderId(), hasIdentity);
+            if (hasIdentity) {
+                tab.setAuthConfig(loadAuthForRequest(ts.requestId()));
+            }
+            if (ts.dirty()) {
+                tab.markDirty();
+            }
+        }
+        int targetIdx = state.activeTabIndex();
+        if (targetIdx >= 0 && targetIdx < requestTabsPane.getTabCount()) {
+            requestTabsPane.setSelectedIndex(targetIdx);
+        }
+        refreshTabTitles();
+    }
+
+    private void saveWorkspaceState() {
+        try {
+            EnvOption selectedEnv = (EnvOption) envBox.getSelectedItem();
+            String envId = selectedEnv == null ? null : selectedEnv.id();
+
+            boolean maximized = (getExtendedState() & Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH;
+            Integer x = maximized ? null : getX();
+            Integer y = maximized ? null : getY();
+            Integer w = maximized ? null : getWidth();
+            Integer h = maximized ? null : getHeight();
+
+            List<WorkspaceState.TabState> tabStates = new ArrayList<>();
+            int selectedRequestTabIdx = 0;
+            Component activeComp = requestTabsPane.getSelectedComponent();
+
+            for (int i = 0; i < requestTabsPane.getTabCount(); i++) {
+                Component comp = requestTabsPane.getComponentAt(i);
+                if (comp instanceof RequestTabPanel tab) {
+                    if (comp == activeComp) {
+                        selectedRequestTabIdx = tabStates.size();
+                    }
+                    HttpRequestData data = tab.buildRequestData();
+                    tabStates.add(new WorkspaceState.TabState(
+                            tab.getCollectionId(),
+                            tab.getFolderId(),
+                            tab.getRequestId(),
+                            tab.getSavedName(),
+                            data.method(),
+                            data.url(),
+                            data.queryParams(),
+                            data.headers(),
+                            data.bodyType(),
+                            data.rawBody(),
+                            data.formFields(),
+                            tab.isDirty()
+                    ));
+                }
+            }
+
+            WorkspaceState state = new WorkspaceState(
+                    darkMode,
+                    envId,
+                    x,
+                    y,
+                    w,
+                    h,
+                    maximized,
+                    selectedRequestTabIdx,
+                    tabStates
+            );
+            state.save(workspaceStateFile);
+        } catch (IOException ex) {
+            log.warn("Gagal menyimpan workspace-state.json: {}", ex.getMessage());
+        }
+    }
+
     private void attemptExit() {
         List<RequestTabPanel> tabs = new ArrayList<>();
         for (int i = 0; i < requestTabsPane.getTabCount(); i++) {
@@ -1344,6 +1486,8 @@ public class MainFrame extends JFrame {
                 stressPanel.emergencyStop();
             }
         }
+
+        saveWorkspaceState();
         requestExecutor.shutdownNow();
         dispose();
     }
@@ -1613,5 +1757,8 @@ public class MainFrame extends JFrame {
 
         List<HistoryItem> listHistory();
         void clearHistory();
+
+        EnvironmentItem loadGlobalEnvironment();
+        void saveGlobalEnvironment(EnvironmentItem env);
     }
 }

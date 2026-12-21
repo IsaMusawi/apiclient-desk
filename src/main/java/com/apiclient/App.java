@@ -4,9 +4,11 @@ import com.apiclient.core.CoreRequestEngine;
 import com.apiclient.storage.CollectionRepository;
 import com.apiclient.storage.HistoryRepository;
 import com.apiclient.storage.WorkspacePaths;
+import com.apiclient.storage.WorkspaceState;
 import com.apiclient.ui.MainFrame;
 import com.apiclient.ui.WorkspaceBridgeFactory;
 import com.formdev.flatlaf.FlatDarkLaf;
+import com.formdev.flatlaf.FlatLightLaf;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,8 +30,15 @@ public final class App {
             log.error("Uncaught exception pada thread {}", t.getName(), ex);
         });
 
+        WorkspacePaths paths = WorkspacePaths.defaultLocation();
+        WorkspaceState initialState = WorkspaceState.load(paths.workspaceStateFile());
+
         try {
-            FlatDarkLaf.setup();
+            if (initialState.darkMode()) {
+                FlatDarkLaf.setup();
+            } else {
+                FlatLightLaf.setup();
+            }
             UIManager.put("Button.arc", 6);
             UIManager.put("Component.arc", 6);
             UIManager.put("TextComponent.arc", 6);
@@ -41,7 +50,6 @@ public final class App {
 
         SwingUtilities.invokeLater(() -> {
             try {
-                WorkspacePaths paths = WorkspacePaths.defaultLocation();
                 paths.ensureDirectories();
                 CollectionRepository collectionRepo = new CollectionRepository(paths);
                 HistoryRepository historyRepo = new HistoryRepository(paths);
@@ -57,7 +65,7 @@ public final class App {
                         secretStore,
                         paths.collectionsDir().getParent(),
                         bridge,
-                        true
+                        initialState
                 );
                 frame.setVisible(true);
             } catch (Throwable ex) {

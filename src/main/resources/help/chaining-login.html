@@ -2,12 +2,14 @@
 <html lang="id">
 <body style="font-family: Sans-Serif; font-size: 12px; padding: 10px;">
   <h2 style="margin-top: 0;">Panduan Chaining: Login &rarr; Simpan Token &rarr; Request Berikutnya</h2>
-  <p>Ikuti langkah berikut untuk mengambil token dari response <b>Login</b> dan memakainya otomatis di request lain (seperti di Postman) menggunakan <b>Chain Runner</b>.</p>
+  <p>Ada <b>2 cara</b> untuk mengambil token dari response <b>Login</b> dan memakainya otomatis di request lain:
+    <b>(1) Langsung lewat tombol Send</b> (otomatis simpan ke Global Environment) atau
+    <b>(2) Lewat Chain Runner</b> (menjalankan banyak request berurutan).</p>
 
-  <h3>Langkah 1: Siapkan Request dalam 1 Folder / Koleksi</h3>
+  <h3>Langkah 1: Siapkan &amp; Simpan Request dalam 1 Folder / Koleksi</h3>
   <ol>
     <li>Buat folder baru, misalnya <b>Auth Flow</b>.</li>
-    <li>Buat request berurutan di dalamnya:
+    <li>Buat dan <b>simpan</b> request berurutan di dalamnya (wajib tersimpan agar memiliki ID request):
       <ul>
         <li><b>1. Login</b> (mis. <code>POST {{baseUrl}}/auth/login</code>)</li>
         <li><b>2. Get Profile</b> (mis. <code>GET {{baseUrl}}/user/profile</code>)</li>
@@ -16,7 +18,7 @@
   </ol>
 
   <h3>Langkah 2: Atur Assertion &amp; Extractor di Request <i>Login</i></h3>
-  <p>Tambahkan aturan otomatisasi pada request <b>Login</b>:</p>
+  <p>Klik kanan request <b>Login</b> di sidebar kiri &rarr; pilih <b>Atur Assertions &amp; Extractors...</b>, lalu isi:</p>
   <ul>
     <li><b>Assertion (opsional, disarankan):</b>
       <ul>
@@ -36,11 +38,11 @@
     </li>
     <li><b>Scope:</b>
       <ul>
-        <li><code>SESSION_OVERRIDE</code> &rarr; hanya berlaku selama 1 kali <b>Run Chain</b> (aman, tidak mengotori Global Env).</li>
-        <li><code>ENV</code> &rarr; bisa ikut disimpan permanen ke <b>Global Environment</b> jika opsi <i>Simpan ENV Override ke Disk saat Selesai</i> dicentang.</li>
+        <li><code>ENV</code> &rarr; otomatis tersimpan permanen ke <b>Global Environment</b> saat menekan <b>Send</b> di tab tunggal (maupun saat selesai <b>Run Chain</b>).</li>
+        <li><code>SESSION_OVERRIDE</code> &rarr; hanya berlaku sementara selama 1 kali <b>Run Chain</b> (aman, tidak mengotori Global Environment).</li>
       </ul>
     </li>
-    <li>Centang <b>Required</b> agar chain langsung berhenti/ditandai gagal jika token tidak ditemukan.</li>
+    <li>Centang <b>Required</b> agar chain berhenti/ditandai gagal jika token tidak ditemukan.</li>
   </ul>
 
   <h3>Langkah 3: Gunakan <code>{{authToken}}</code> di Request Berikutnya</h3>
@@ -51,7 +53,16 @@
     <li><b>URL / Query Params / Body:</b> otomatis ter-resolve sebelum request dikirim.</li>
   </ul>
 
-  <h3>Langkah 4: Jalankan lewat Chain Runner</h3>
+  <h3>Langkah 4A: Cara Cepat — Langsung Tekan Send (Tanpa Chain Runner)</h3>
+  <ol>
+    <li>Pastikan pada <b>Langkah 2</b>, extractor token menggunakan Scope <b><code>ENV</code></b>.</li>
+    <li>Buka tab request <b>Login</b> yang sudah tersimpan, lalu tekan <b>Send</b> (<code>Ctrl+Enter</code>).</li>
+    <li>Setelah response diterima, aplikasi otomatis mengevaluasi assertion dan menyimpan variabel ke <b>Global Environment</b>.</li>
+    <li>Cek status bar / footer tab: akan muncul ringkasan seperti <code>Assertions: 1/1 | Saved to Env: authToken</code>.</li>
+    <li>Buka tab <b>Get Profile</b> dan tekan <b>Send</b> — <code>{{authToken}}</code> langsung terpakai.</li>
+  </ol>
+
+  <h3>Langkah 4B: Cara Otomatis — Jalankan lewat Chain Runner</h3>
   <ol>
     <li>Klik kanan folder <b>Auth Flow</b> (atau koleksi) di sidebar kiri.</li>
     <li>Pilih <b>Run Chain</b>.</li>

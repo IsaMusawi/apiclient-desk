@@ -9,9 +9,9 @@ import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
+import org.apache.hc.client5.http.ssl.HostnameVerificationPolicy;
 import org.apache.hc.client5.http.ssl.NoopHostnameVerifier;
-import org.apache.hc.client5.http.ssl.SSLConnectionSocketFactory;
-import org.apache.hc.client5.http.ssl.SSLConnectionSocketFactoryBuilder;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.Header;
@@ -91,11 +91,12 @@ public class CoreRequestEngine implements Closeable {
                 SSLContext sslContext = SSLContexts.custom()
                         .loadTrustMaterial(null, (chain, authType) -> true)
                         .build();
-                SSLConnectionSocketFactory sslFactory = SSLConnectionSocketFactoryBuilder.create()
-                        .setSslContext(sslContext)
-                        .setHostnameVerifier(NoopHostnameVerifier.INSTANCE)
-                        .build();
-                cmBuilder.setSSLSocketFactory(sslFactory);
+                DefaultClientTlsStrategy tlsStrategy = new DefaultClientTlsStrategy(
+                        sslContext,
+                        HostnameVerificationPolicy.CLIENT,
+                        NoopHostnameVerifier.INSTANCE
+                );
+                cmBuilder.setTlsSocketStrategy(tlsStrategy);
             } catch (Exception ex) {
                 throw new IllegalStateException("Gagal membuat SSLContext trust-all", ex);
             }

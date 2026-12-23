@@ -1,9 +1,13 @@
 package com.apiclient.ui;
 
+import com.apiclient.automation.ChainRunReport.ChainStepSpec;
+import com.apiclient.automation.ChainRunner;
+import com.apiclient.automation.AutomationMetaStore;
+import com.apiclient.core.BodyType;
 import com.apiclient.core.CoreRequestEngine;
+import com.apiclient.core.HttpMethod;
 import com.apiclient.core.HttpRequestData;
 import com.apiclient.core.HttpResponseData;
-import com.apiclient.stress.StressTestOrchestrator;
 import com.apiclient.core.KeyValuePair;
 import com.apiclient.io.CollectionPortModel.ImportReport;
 import com.apiclient.io.CollectionPortModel.ImportedCollection;
@@ -16,14 +20,14 @@ import com.apiclient.security.SecretStore;
 import com.apiclient.storage.HistoryRepository;
 import com.apiclient.storage.SavedRequest;
 import com.apiclient.storage.VariableResolver;
+import com.apiclient.storage.WorkspaceState;
+import com.apiclient.stress.StressTestOrchestrator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import com.apiclient.storage.WorkspaceState;
-import java.awt.Frame;
 
 import javax.swing.AbstractAction;
 import javax.swing.DefaultListModel;
@@ -63,6 +67,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Frame;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
@@ -89,6 +94,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.Transferable;
+import javax.swing.DropMode;
+import javax.swing.TransferHandler;
 
 public class MainFrame extends JFrame {
 
@@ -100,6 +110,8 @@ public class MainFrame extends JFrame {
     private final WorkspaceBridge bridge;
     private final AuthMetaStore authMetaStore;
     private final Path workspaceStateFile;
+    private final Path appSettingsFile;
+    private final AutomationMetaStore automationMetaStore;
 
     private final ExecutorService requestExecutor = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "apiclient-http-worker");
@@ -110,6 +122,8 @@ public class MainFrame extends JFrame {
     private boolean darkMode;
     private boolean updatingEnvBox;
     private boolean updatingTheme;
+    private boolean exiting;
+    private final JTextField collectionSearchField = new JTextField();
     private List<HistoryItem> allHistory = new ArrayList<>();
 
     // Top controls
@@ -146,8 +160,16 @@ public class MainFrame extends JFrame {
         this.historyRepository = historyRepository;
         this.secretStore = secretStore;
         this.bridge = bridge;
-        this.authMetaStore = new AuthMetaStore(workspaceDir.resolve("auth-meta.json"));
+        this.authMetaStore = new AuthMetaStore(
+            workspaceDir.resolve("auth-meta.json")
+        );
         this.workspaceStateFile = workspaceDir.resolve("workspace-state.json");
+        this.appSettingsFile = workspaceDir.resolve(
+            "app-settings.json"
+        );
+        this.automationMetaStore = new com.apiclient.automation.AutomationMetaStore(
+            workspaceDir.resolve("automation-meta.json")
+        );
         this.darkMode = state.darkMode();
 
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
@@ -212,6 +234,7 @@ public class MainFrame extends JFrame {
         }));
         reqMenu.addSeparator();
         reqMenu.add(menuItem("Buka Stress Test Dashboard", null, this::openStressTestTab));
+        reqMenu.add(menuItem("Run Chain Koleksi Terpilih...", null, this::runChainForSelected));
 
         // Environment
         JMenu envMenu = new JMenu("Environment");
@@ -220,16 +243,23 @@ public class MainFrame extends JFrame {
         // Tools
         JMenu toolsMenu = new JMenu("Tools");
         toolsMenu.add(menuItem("Base64 Encoder / Decoder...", null, () -> Base64ToolDialog.showDialog(this)));
-        menuBar.add(toolsMenu);
+        toolsMenu.add(menuItem("Settings...", null, this::openSettingsDialog));
 
         // View
         JMenu viewMenu = new JMenu("View");
         viewMenu.add(menuItem("Ganti Tema (Dark / Light)", null, () -> applyTheme(!darkMode)));
 
+        JMenu helpMenu = new JMenu("Help");
+        helpMenu.add(menuItem("Panduan Chaining (Login & Token)...", null,
+                () -> HelpGuideDialog.showDialog(this)));
+        
         menuBar.add(fileMenu);
         menuBar.add(reqMenu);
         menuBar.add(envMenu);
         menuBar.add(viewMenu);
+        menuBar.add(toolsMenu);
+        menuBar.add(helpMenu);
+
         return menuBar;
     }
 
@@ -272,6 +302,9 @@ public class MainFrame extends JFrame {
         JButton stressBtn = new JButton("Stress Test");
         stressBtn.addActionListener(e -> openStressTestTab());
 
+        JButton chainBtn = new JButton("Run Chain");
+        chainBtn.addActionListener(e -> runChainForSelected());
+
         JButton manageEnvBtn = new JButton("Env...");
         manageEnvBtn.addActionListener(e -> showEnvironmentDialog());
 
@@ -285,6 +318,7 @@ public class MainFrame extends JFrame {
         bar.add(importCurlBtn);
         bar.add(exportCurlBtn);
         bar.add(stressBtn);
+        bar.add(chainBtn);
         bar.addSeparator();
         bar.add(new JLabel(" Environment: "));
         bar.add(envBox);
@@ -297,6 +331,8 @@ public class MainFrame extends JFrame {
     private JPanel buildCollectionsPanel() {
         JPanel panel = new JPanel(new BorderLayout(0, 4));
         panel.setBorder(new EmptyBorder(4, 4, 4, 4));
+
+        collectionSearchField.setToolTipText("Cari koleksi, folder, method, nama request, atau URL");
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
         JButton newColBtn = new JButton("+ Koleksi");
@@ -314,11 +350,16 @@ public class MainFrame extends JFrame {
         actions.add(deleteBtn);
         actions.add(refreshBtn);
 
+        JPanel north = new JPanel(new BorderLayout(0, 4));
+        north.add(collectionSearchField, BorderLayout.NORTH);
+        north.add(actions, BorderLayout.SOUTH);
+
         collectionTree.setRootVisible(false);
         collectionTree.setShowsRootHandles(true);
         collectionTree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
+        installTreeDragAndDrop();
 
-        panel.add(actions, BorderLayout.NORTH);
+        panel.add(north, BorderLayout.NORTH);
         panel.add(new JScrollPane(collectionTree), BorderLayout.CENTER);
         return panel;
     }
@@ -420,6 +461,23 @@ public class MainFrame extends JFrame {
             }
         });
 
+        collectionSearchField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                refreshCollectionsTree();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                refreshCollectionsTree();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                refreshCollectionsTree();
+            }
+        });
+
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent e) {
@@ -516,12 +574,101 @@ public class MainFrame extends JFrame {
         String title = "Stress Test";
         requestTabsPane.addTab(title, stressPanel);
         int idx = requestTabsPane.indexOfComponent(stressPanel);
-        requestTabsPane.setTabComponentAt(idx, createStressTabHeader(stressPanel, title));
+        requestTabsPane.setTabComponentAt(idx, createClosableTabHeader(title, stressPanel::emergencyStop, stressPanel));
         requestTabsPane.setSelectedIndex(idx);
         setStatus("Stress Test Dashboard dibuka.");
     }
 
-    private JPanel createStressTabHeader(StressTestPanel panel, String title) {
+    public void openChainRunnerTab(String targetName, List<ChainStepSpec> steps) {
+        ChainRunner.EnvFlushCallback flushCb = envOverrides -> {
+            EnvironmentItem global = bridge.loadGlobalEnvironment();
+            Map<String, KeyValuePair> merged = new LinkedHashMap<>();
+            if (global != null) {
+                for (KeyValuePair kv : global.variables()) {
+                    merged.put(kv.key(), kv);
+                }
+            }
+            for (Map.Entry<String, String> entry : envOverrides.entrySet()) {
+                merged.put(entry.getKey(), new KeyValuePair(true, entry.getKey(), entry.getValue()));
+            }
+            bridge.saveGlobalEnvironment(
+                    new EnvironmentItem("global", "Global", List.copyOf(merged.values()))
+            );
+            SwingUtilities.invokeLater(() -> refreshEnvironments(null));
+        };
+
+        ChainRunnerPanel panel = new ChainRunnerPanel(
+                engine,
+                targetName,
+                steps,
+                this::getActiveVariables,
+                req -> loadAuthForRequest(req.id()),
+                flushCb
+        );
+        String title = "Chain: " + targetName;
+        requestTabsPane.addTab(title, panel);
+        int idx = requestTabsPane.indexOfComponent(panel);
+        requestTabsPane.setTabComponentAt(idx, createClosableTabHeader(title, panel::emergencyStop, panel));
+        requestTabsPane.setSelectedIndex(idx);
+        setStatus("Chain Runner dibuka untuk: " + targetName);
+    }
+
+    private void runChainForSelected() {
+        TreeNodeData data = getSelectedTreeNodeData();
+        if (data == null || data.collectionId() == null) {
+            List<CollectionItem> cols = nonNullList(bridge.listCollections());
+            if (cols.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "Belum ada koleksi untuk dijalankan.",
+                        "Run Chain", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            Object picked = JOptionPane.showInputDialog(
+                    this,
+                    "Pilih koleksi untuk dijalankan sebagai chain:",
+                    "Run Chain",
+                    JOptionPane.QUESTION_MESSAGE,
+                    null,
+                    cols.toArray(new CollectionItem[0]),
+                    cols.get(0)
+            );
+            if (!(picked instanceof CollectionItem col)) {
+                return;
+            }
+            data = new TreeNodeData(NodeKind.COLLECTION, col.id(), null, null, col.name(), null);
+        }
+
+        List<SavedRequestRecord> allRecords = nonNullList(bridge.listRequests(data.collectionId()));
+        List<ChainStepSpec> steps = new ArrayList<>();
+        String folderPath = data.label();
+
+        if (data.kind() == NodeKind.FOLDER && data.folderId() != null) {
+            Set<String> allowedFolders = collectDescendantFolderIds(data.collectionId(), data.folderId());
+            for (SavedRequestRecord rec : allRecords) {
+                if (rec.folderId() != null && allowedFolders.contains(rec.folderId())) {
+                    AutomationMetaStore.AutomationSpec spec = automationMetaStore.get(rec.request().id());
+                    steps.add(new ChainStepSpec(
+                        folderPath, rec.request(), spec.assertions(), spec.extractors())
+                    );
+                }
+            }
+        } else {
+            for (SavedRequestRecord rec : allRecords) {
+                AutomationMetaStore.AutomationSpec spec = automationMetaStore.get(rec.request().id());
+                steps.add(new ChainStepSpec(
+                    folderPath, rec.request(), spec.assertions(), spec.extractors())
+                );
+            }
+        }
+
+        if (steps.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Tidak ada request pada target yang dipilih.",
+                    "Run Chain", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        openChainRunnerTab(folderPath, steps);
+    }
+
+    private JPanel createClosableTabHeader(String title, Runnable onCloseStop, Component tabComponent) {
         JPanel header = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         header.setOpaque(false);
 
@@ -531,10 +678,12 @@ public class MainFrame extends JFrame {
         closeBtn.setContentAreaFilled(false);
         closeBtn.setFocusable(false);
         closeBtn.setMargin(new Insets(0, 4, 0, 2));
-        closeBtn.setToolTipText("Tutup tab Stress Test");
+        closeBtn.setToolTipText("Tutup tab");
         closeBtn.addActionListener(e -> {
-            panel.emergencyStop();
-            int idx = requestTabsPane.indexOfComponent(panel);
+            if (onCloseStop != null) {
+                onCloseStop.run();
+            }
+            int idx = requestTabsPane.indexOfComponent(tabComponent);
             if (idx >= 0) {
                 requestTabsPane.removeTabAt(idx);
             }
@@ -595,6 +744,12 @@ public class MainFrame extends JFrame {
         } else if (comp instanceof StressTestPanel stressPanel) {
             stressPanel.emergencyStop();
             requestTabsPane.remove(stressPanel);
+            if (requestTabsPane.getTabCount() == 0) {
+                openNewTab();
+            }
+        } else if (comp instanceof ChainRunnerPanel chainPanel) {
+            chainPanel.emergencyStop();
+            requestTabsPane.remove(chainPanel);
             if (requestTabsPane.getTabCount() == 0) {
                 openNewTab();
             }
@@ -879,9 +1034,13 @@ public class MainFrame extends JFrame {
 
     public void refreshCollectionsTree() {
         SwingUtilities.invokeLater(() -> {
+            String q = collectionSearchField.getText() == null
+                    ? ""
+                    : collectionSearchField.getText().trim().toLowerCase(Locale.ROOT);
             rootNode.removeAllChildren();
             List<CollectionItem> collections = nonNullList(bridge.listCollections());
             for (CollectionItem col : collections) {
+                boolean colMatch = q.isEmpty() || col.name().toLowerCase(Locale.ROOT).contains(q);
                 DefaultMutableTreeNode colNode = new DefaultMutableTreeNode(
                         new TreeNodeData(NodeKind.COLLECTION, col.id(), null, null, col.name(), null));
                 List<FolderItem> folders = nonNullList(bridge.listFolders(col.id()));
@@ -892,18 +1051,14 @@ public class MainFrame extends JFrame {
                     TreeNodeData data = new TreeNodeData(NodeKind.FOLDER, col.id(), f.id(), null, f.name(), null);
                     folderNodes.put(f.id(), new DefaultMutableTreeNode(data));
                 }
-                for (FolderItem f : folders) {
-                    DefaultMutableTreeNode node = folderNodes.get(f.id());
-                    String parentId = f.parentFolderId();
-                    if (parentId != null && folderNodes.containsKey(parentId)) {
-                        folderNodes.get(parentId).add(node);
-                    } else {
-                        colNode.add(node);
-                    }
-                }
                 for (SavedRequestRecord rec : requests) {
                     SavedRequest req = rec.request();
                     String label = "[" + req.method().name() + "] " + req.name();
+                    String hay = (req.method().name() + " " + req.name() + " " + (req.url() == null ? "" : req.url()))
+                            .toLowerCase(Locale.ROOT);
+                    if (!q.isEmpty() && !colMatch && !hay.contains(q)) {
+                        continue;
+                    }
                     DefaultMutableTreeNode reqNode = new DefaultMutableTreeNode(
                             new TreeNodeData(NodeKind.REQUEST, col.id(), rec.folderId(), req.id(), label, req));
                     if (rec.folderId() != null && folderNodes.containsKey(rec.folderId())) {
@@ -912,11 +1067,148 @@ public class MainFrame extends JFrame {
                         colNode.add(reqNode);
                     }
                 }
-                rootNode.add(colNode);
+                for (FolderItem f : folders) {
+                    DefaultMutableTreeNode node = folderNodes.get(f.id());
+                    boolean folderMatch = q.isEmpty() || colMatch || f.name().toLowerCase(Locale.ROOT).contains(q);
+                    if (!folderMatch && node.getChildCount() == 0) {
+                        continue;
+                    }
+                    String parentId = f.parentFolderId();
+                    if (parentId != null && folderNodes.containsKey(parentId)) {
+                        folderNodes.get(parentId).add(node);
+                    } else {
+                        colNode.add(node);
+                    }
+                }
+                if (q.isEmpty() || colMatch || colNode.getChildCount() > 0) {
+                    rootNode.add(colNode);
+                }
             }
             treeModel.reload();
             for (int i = 0; i < collectionTree.getRowCount(); i++) {
                 collectionTree.expandRow(i);
+            }
+        });
+    }
+
+    private void renameSelectedTreeItem() {
+        TreeNodeData data = getSelectedTreeNodeData();
+        if (data == null) {
+            return;
+        }
+        String currentName = data.kind() == NodeKind.REQUEST && data.request() != null
+                ? data.request().name()
+                : data.label();
+        String newName = JOptionPane.showInputDialog(this, "Nama baru:", currentName);
+        if (newName == null || newName.isBlank()) {
+            return;
+        }
+        String trimmed = newName.trim();
+        if (data.kind() == NodeKind.COLLECTION) {
+            bridge.renameCollection(data.collectionId(), trimmed);
+        } else if (data.kind() == NodeKind.FOLDER) {
+            bridge.renameFolder(data.collectionId(), data.folderId(), trimmed);
+        } else if (data.kind() == NodeKind.REQUEST) {
+            SavedRequest renamed = bridge.renameRequest(data.collectionId(), data.folderId(), data.requestId(), trimmed);
+            if (renamed != null) {
+                for (int i = 0; i < requestTabsPane.getTabCount(); i++) {
+                    Component comp = requestTabsPane.getComponentAt(i);
+                    if (comp instanceof RequestTabPanel tab && data.requestId().equals(tab.getRequestId())) {
+                        tab.bindSavedIdentity(data.collectionId(), data.folderId(), renamed.id(), renamed.name());
+                    }
+                }
+                refreshTabTitles();
+            }
+        }
+        refreshCollectionsTree();
+        setStatus("Berhasil mengubah nama menjadi \"" + trimmed + "\".");
+    }
+
+    private void duplicateSelectedRequest() {
+        TreeNodeData data = getSelectedTreeNodeData();
+        if (data == null || data.kind() != NodeKind.REQUEST || data.request() == null) {
+            return;
+        }
+        SavedRequest orig = data.request();
+        SavedRequest copy = SavedRequest.fromRequestData(null, orig.name() + " (Copy)", toRequestData(orig));
+        SavedRequest saved = bridge.saveRequest(data.collectionId(), data.folderId(), copy);
+        try {
+            AuthConfig meta = authMetaStore.get(orig.id());
+            authMetaStore.put(saved.id(), meta.withoutSecrets());
+        } catch (IOException ex) {
+            log.warn("Gagal menyalin metadata auth saat duplicate request {}", orig.id(), ex);
+        }
+        refreshCollectionsTree();
+        setStatus("Request diduplikasi: " + saved.name());
+    }
+
+    private void installTreeDragAndDrop() {
+        collectionTree.setDragEnabled(true);
+        collectionTree.setDropMode(DropMode.ON);
+        collectionTree.setTransferHandler(new TransferHandler() {
+            @Override
+            public int getSourceActions(JComponent c) {
+                return MOVE;
+            }
+
+            @Override
+            protected Transferable createTransferable(JComponent c) {
+                TreeNodeData data = getSelectedTreeNodeData();
+                if (data == null || data.kind() != NodeKind.REQUEST) {
+                    return null;
+                }
+                String folderPart = data.folderId() == null ? "" : data.folderId();
+                return new StringSelection(data.collectionId() + "|" + folderPart + "|" + data.requestId());
+            }
+
+            @Override
+            public boolean canImport(TransferSupport support) {
+                if (!support.isDrop() || !support.isDataFlavorSupported(DataFlavor.stringFlavor)) {
+                    return false;
+                }
+                JTree.DropLocation loc = (JTree.DropLocation) support.getDropLocation();
+                TreePath path = loc.getPath();
+                if (path == null) {
+                    return false;
+                }
+                Object last = path.getLastPathComponent();
+                if (!(last instanceof DefaultMutableTreeNode node)
+                        || !(node.getUserObject() instanceof TreeNodeData target)) {
+                    return false;
+                }
+                return target.kind() == NodeKind.COLLECTION || target.kind() == NodeKind.FOLDER;
+            }
+
+            @Override
+            public boolean importData(TransferSupport support) {
+                if (!canImport(support)) {
+                    return false;
+                }
+                try {
+                    String payload = (String) support.getTransferable().getTransferData(DataFlavor.stringFlavor);
+                    String[] parts = payload.split("\\|", -1);
+                    if (parts.length < 3) {
+                        return false;
+                    }
+                    String srcColId = parts[0];
+                    String srcFolderId = parts[1].isEmpty() ? null : parts[1];
+                    String reqId = parts[2];
+
+                    JTree.DropLocation loc = (JTree.DropLocation) support.getDropLocation();
+                    DefaultMutableTreeNode targetNode = (DefaultMutableTreeNode) loc.getPath().getLastPathComponent();
+                    TreeNodeData target = (TreeNodeData) targetNode.getUserObject();
+                    if (!srcColId.equals(target.collectionId())) {
+                        return false;
+                    }
+                    String dstFolderId = target.kind() == NodeKind.FOLDER ? target.folderId() : null;
+                    bridge.moveRequest(srcColId, srcFolderId, dstFolderId, reqId);
+                    refreshCollectionsTree();
+                    setStatus("Request berhasil dipindahkan.");
+                    return true;
+                } catch (Exception ex) {
+                    log.warn("Gagal drag & drop request", ex);
+                    return false;
+                }
             }
         });
     }
@@ -1004,6 +1296,11 @@ public class MainFrame extends JFrame {
         if (data.kind() == NodeKind.COLLECTION) {
             for (SavedRequestRecord rec : nonNullList(bridge.listRequests(data.collectionId()))) {
                 deleteAuthForRequest(rec.request().id());
+                try {
+                    automationMetaStore.delete(rec.request().id());
+                } catch (IOException e) {
+                    log.warn("Gagal menghapus automation-meta untuk {}", rec.request().id(), e);
+                }
             }
             bridge.deleteCollection(data.collectionId());
         } else if (data.kind() == NodeKind.FOLDER) {
@@ -1011,11 +1308,21 @@ public class MainFrame extends JFrame {
             for (SavedRequestRecord rec : nonNullList(bridge.listRequests(data.collectionId()))) {
                 if (rec.folderId() != null && folderIds.contains(rec.folderId())) {
                     deleteAuthForRequest(rec.request().id());
+                    try {
+                        automationMetaStore.delete(rec.request().id());
+                    } catch (IOException e) {
+                        log.warn("Gagal menghapus automation-meta untuk {}", rec.request().id(), e);
+                    }
                 }
             }
             bridge.deleteFolder(data.collectionId(), data.folderId());
         } else if (data.kind() == NodeKind.REQUEST) {
             deleteAuthForRequest(data.requestId());
+            try {
+                automationMetaStore.delete(data.requestId());
+            } catch (IOException e) {
+                log.warn("Gagal menghapus automation-meta untuk {}", data.requestId(), e);
+            }
             bridge.deleteRequest(data.collectionId(), data.folderId(), data.requestId());
         }
         refreshCollectionsTree();
@@ -1052,8 +1359,14 @@ public class MainFrame extends JFrame {
         } else {
             if (data.kind() == NodeKind.REQUEST) {
                 popup.add(menuItem("Buka Request", null, this::openSelectedTreeRequest));
+                popup.add(menuItem("Duplicate Request", null, this::duplicateSelectedRequest));
+                popup.add(menuItem("Atur Assertions & Extractors...", null, this::editAutomationForSelected));
+                popup.addSeparator();
+            } else if (data.kind() == NodeKind.COLLECTION || data.kind() == NodeKind.FOLDER) {
+                popup.add(menuItem("Run Chain", null, this::runChainForSelected));
                 popup.addSeparator();
             }
+            popup.add(menuItem("Rename...", null, this::renameSelectedTreeItem));
             popup.add(menuItem("+ Folder Baru", null, this::createFolderInSelected));
             popup.add(menuItem("Export Koleksi (Native JSON)...", null, () -> exportSelectedCollection(false)));
             popup.add(menuItem("Export Koleksi (Postman v2.1)...", null, () -> exportSelectedCollection(true)));
@@ -1168,7 +1481,6 @@ public class MainFrame extends JFrame {
             String prevId = prev == null ? null : prev.id();
             envModel.clear();
 
-            // Selalu tampilkan Global di baris paling atas
             EnvironmentItem global = bridge.loadGlobalEnvironment();
             envModel.addElement(new EnvironmentItem("global", "Global (Semua Env)", global.variables()));
 
@@ -1366,11 +1678,11 @@ public class MainFrame extends JFrame {
             boolean hasIdentity = ts.collectionId() != null && !ts.collectionId().isBlank()
                     && ts.requestId() != null && !ts.requestId().isBlank();
             HttpRequestData reqData = new HttpRequestData(
-                    ts.method() == null ? com.apiclient.core.HttpMethod.GET : ts.method(),
+                    ts.method() == null ? HttpMethod.GET : ts.method(),
                     ts.url() == null ? "" : ts.url(),
                     nonNullList(ts.queryParams()),
                     nonNullList(ts.headers()),
-                    ts.bodyType() == null ? com.apiclient.core.BodyType.NONE : ts.bodyType(),
+                    ts.bodyType() == null ? BodyType.NONE : ts.bodyType(),
                     ts.rawBody() == null ? "" : ts.rawBody(),
                     nonNullList(ts.formFields()),
                     HttpRequestData.DEFAULT_CONNECT_TIMEOUT_SECONDS,
@@ -1451,6 +1763,10 @@ public class MainFrame extends JFrame {
     }
 
     private void attemptExit() {
+        if (exiting) {
+            return;
+        }
+
         List<RequestTabPanel> tabs = new ArrayList<>();
         for (int i = 0; i < requestTabsPane.getTabCount(); i++) {
             Component comp = requestTabsPane.getComponentAt(i);
@@ -1476,6 +1792,9 @@ public class MainFrame extends JFrame {
                 }
             }
         }
+
+        exiting = true;
+
         for (RequestTabPanel tab : tabs) {
             tab.cancelActiveRequest();
         }
@@ -1484,12 +1803,32 @@ public class MainFrame extends JFrame {
             Component comp = requestTabsPane.getComponentAt(i);
             if (comp instanceof StressTestPanel stressPanel) {
                 stressPanel.emergencyStop();
+            } else if (comp instanceof ChainRunnerPanel chainPanel) {
+                chainPanel.emergencyStop();
             }
         }
 
         saveWorkspaceState();
-        requestExecutor.shutdownNow();
-        dispose();
+
+        try {
+            requestExecutor.shutdownNow();
+        } finally {
+            try {
+                if (bridge != null) {
+                    bridge.close();
+                }
+            } catch (Exception ex) {
+                log.warn("Gagal menutup WorkspaceBridge: {}", ex.getMessage());
+            }
+            if (historyRepository != null) {
+                try {
+                    historyRepository.close();
+                } catch (Exception ex) {
+                    log.warn("Gagal menutup HistoryRepository: {}", ex.getMessage());
+                }
+            }
+            dispose();
+        }
     }
 
     private void updateSecretBackendLabel() {
@@ -1660,6 +1999,29 @@ public class MainFrame extends JFrame {
         }
     }
 
+    private void editAutomationForSelected() {
+        TreeNodeData data = getSelectedTreeNodeData();
+        if (data == null || data.kind() != NodeKind.REQUEST || data.requestId() == null) {
+            return;
+        }
+        com.apiclient.automation.AutomationMetaStore.AutomationSpec current =
+                automationMetaStore.get(data.requestId());
+        com.apiclient.automation.AutomationMetaStore.AutomationSpec updated =
+                AutomationRulesDialog.showDialog(this, data.label(), current);
+        if (updated == null) {
+            return;
+        }
+        try {
+            automationMetaStore.put(data.requestId(), updated);
+            setStatus("Assertions & Extractors tersimpan untuk: " + data.label());
+        } catch (IOException ex) {
+            log.warn("Gagal menyimpan automation-meta untuk {}: {}", data.requestId(), ex.getMessage());
+            JOptionPane.showMessageDialog(this,
+                    "Gagal menyimpan aturan otomasi:\n" + ex.getMessage(),
+                    "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
     // ---- Models & Workspace Bridge ----
 
     private enum NodeKind {
@@ -1760,5 +2122,39 @@ public class MainFrame extends JFrame {
 
         EnvironmentItem loadGlobalEnvironment();
         void saveGlobalEnvironment(EnvironmentItem env);
+
+        default void renameCollection(String collectionId, String newName) {}
+
+        default FolderItem renameFolder(String collectionId, String folderId, String newName) {
+            return null;
+        }
+
+        default SavedRequest renameRequest(String collectionId, String folderId, String requestId, String newName) {
+            return null;
+        }
+
+        default SavedRequest moveRequest(String collectionId, String fromFolderId, String toFolderId, String requestId) {
+            return null;
+        }
+
+        default void close() {}
+    }
+
+    private void openSettingsDialog() {
+        com.apiclient.core.AppSettings updated =
+                SettingsDialog.showDialog(this, engine.getSettings());
+        if (updated == null) {
+            return;
+        }
+        engine.applySettings(updated);
+        try {
+            updated.save(appSettingsFile);
+            setStatus("Pengaturan tersimpan & diterapkan.");
+        } catch (IOException ex) {
+            log.warn("Gagal menyimpan app-settings.json: {}", ex.getMessage());
+            JOptionPane.showMessageDialog(this,
+                    "Pengaturan aktif untuk sesi ini, tetapi gagal disimpan ke disk:\n" + ex.getMessage(),
+                    "Peringatan Settings", JOptionPane.WARNING_MESSAGE);
+        }
     }
 }

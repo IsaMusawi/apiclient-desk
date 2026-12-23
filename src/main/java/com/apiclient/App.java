@@ -53,7 +53,10 @@ public final class App {
                 paths.ensureDirectories();
                 CollectionRepository collectionRepo = new CollectionRepository(paths);
                 HistoryRepository historyRepo = new HistoryRepository(paths);
-                CoreRequestEngine engine = new CoreRequestEngine();
+
+                com.apiclient.core.AppSettings appSettings =
+                        com.apiclient.core.AppSettings.load(paths.rootDir().resolve("app-settings.json"));
+                CoreRequestEngine engine = new CoreRequestEngine(appSettings);
 
                 com.apiclient.security.SecretStore secretStore =
                         new com.apiclient.security.OsSecretStore(paths.collectionsDir().getParent());

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="id">
+<body style="font-family: Sans-Serif; font-size: 12px; padding: 10px;">
+  <h2 style="margin-top: 0;">Panduan Chaining: Login &rarr; Simpan Token &rarr; Request Berikutnya</h2>
+  <p>Ikuti langkah berikut untuk mengambil token dari response <b>Login</b> dan memakainya otomatis di request lain (seperti di Postman) menggunakan <b>Chain Runner</b>.</p>
+
+  <h3>Langkah 1: Siapkan Request dalam 1 Folder / Koleksi</h3>
+  <ol>
+    <li>Buat folder baru, misalnya <b>Auth Flow</b>.</li>
+    <li>Buat request berurutan di dalamnya:
+      <ul>
+        <li><b>1. Login</b> (mis. <code>POST {{baseUrl}}/auth/login</code>)</li>
+        <li><b>2. Get Profile</b> (mis. <code>GET {{baseUrl}}/user/profile</code>)</li>
+      </ul>
+    </li>
+  </ol>
+
+  <h3>Langkah 2: Atur Assertion &amp; Extractor di Request <i>Login</i></h3>
+  <p>Tambahkan aturan otomatisasi pada request <b>Login</b>:</p>
+  <ul>
+    <li><b>Assertion (opsional, disarankan):</b>
+      <ul>
+        <li>Type: <code>STATUS_EQUALS</code></li>
+        <li>Expected: <code>200</code></li>
+      </ul>
+    </li>
+    <li><b>Variable Extractor (ambil token dari response):</b>
+      <ul>
+        <li><b>Jika token di JSON Body</b> (mis. <code>{"data":{"token":"eyJ..."}}</code>):<br/>
+            Source: <code>BODY_JSON</code> | Expression: <code>$.data.token</code> | Target Key: <code>authToken</code></li>
+        <li><b>Jika token di Response Header</b> (mis. <code>X-Auth-Token</code>):<br/>
+            Source: <code>HEADER</code> | Expression: <code>X-Auth-Token</code> | Target Key: <code>authToken</code></li>
+        <li><b>Jika perlu pola teks khusus:</b><br/>
+            Source: <code>REGEX</code> | Expression: <code>token=([A-Za-z0-9._-]+)</code> | Target Key: <code>authToken</code></li>
+      </ul>
+    </li>
+    <li><b>Scope:</b>
+      <ul>
+        <li><code>SESSION_OVERRIDE</code> &rarr; hanya berlaku selama 1 kali <b>Run Chain</b> (aman, tidak mengotori Global Env).</li>
+        <li><code>ENV</code> &rarr; bisa ikut disimpan permanen ke <b>Global Environment</b> jika opsi <i>Simpan ENV Override ke Disk saat Selesai</i> dicentang.</li>
+      </ul>
+    </li>
+    <li>Centang <b>Required</b> agar chain langsung berhenti/ditandai gagal jika token tidak ditemukan.</li>
+  </ul>
+
+  <h3>Langkah 3: Gunakan <code>{{authToken}}</code> di Request Berikutnya</h3>
+  <p>Pada request <b>Get Profile</b> (atau request lain setelah Login), pasang variabel di salah satu tempat berikut:</p>
+  <ul>
+    <li><b>Tab Headers:</b> key <code>Authorization</code>, value <code>Bearer {{authToken}}</code></li>
+    <li><b>Tab Auth (Bearer Token):</b> isi token dengan <code>{{authToken}}</code></li>
+    <li><b>URL / Query Params / Body:</b> otomatis ter-resolve sebelum request dikirim.</li>
+  </ul>
+
+  <h3>Langkah 4: Jalankan lewat Chain Runner</h3>
+  <ol>
+    <li>Klik kanan folder <b>Auth Flow</b> (atau koleksi) di sidebar kiri.</li>
+    <li>Pilih <b>Run Chain</b>.</li>
+    <li>Pastikan urutan request menempatkan <b>Login</b> sebelum <b>Get Profile</b>.</li>
+    <li>Klik jalankan dan periksa hasil ekstraksi token serta status tiap step.</li>
+  </ol>
+</body>
+</html>

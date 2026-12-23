@@ -5,22 +5,29 @@ import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.entity.UrlEncodedFormEntity;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.ssl.NoopHostnameVerifier;
+import org.apache.hc.client5.http.ssl.SSLConnectionSocketFactory;
+import org.apache.hc.client5.http.ssl.SSLConnectionSocketFactoryBuilder;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpEntity;
+import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.NameValuePair;
 import org.apache.hc.core5.http.ProtocolVersion;
 import org.apache.hc.core5.http.io.HttpClientResponseHandler;
 import org.apache.hc.core5.http.io.entity.StringEntity;
 import org.apache.hc.core5.http.message.BasicNameValuePair;
 import org.apache.hc.core5.net.URIBuilder;
+import org.apache.hc.core5.ssl.SSLContexts;
 import org.apache.hc.core5.util.TimeValue;
 import org.apache.hc.core5.util.Timeout;
 
+import javax.net.ssl.SSLContext;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
@@ -35,38 +42,92 @@ import java.util.List;
 
 public class CoreRequestEngine implements Closeable {
 
-    public static final int MAX_PREVIEW_BYTES = 5 * 1024 * 1024; // 5 MB
+    public static final int MAX_PREVIEW_BYTES = 5 * 1024 * 1024; // 5 MB fallback
 
-    private final CloseableHttpClient httpClient;
+    private volatile AppSettings settings;
+    private volatile CloseableHttpClient httpClient;
 
     public CoreRequestEngine() {
+        this(AppSettings.defaults());
+    }
+
+    public CoreRequestEngine(AppSettings initialSettings) {
+        this.settings = initialSettings == null ? AppSettings.defaults() : initialSettings;
+        this.httpClient = buildHttpClient(this.settings);
+    }
+
+    public AppSettings getSettings() {
+        return settings;
+    }
+
+    public synchronized void applySettings(AppSettings newSettings) {
+        AppSettings safe = newSettings == null ? AppSettings.defaults() : newSettings;
+        CloseableHttpClient oldClient = this.httpClient;
+        this.settings = safe;
+        this.httpClient = buildHttpClient(safe);
+        if (oldClient != null) {
+            try {
+                oldClient.close();
+            } catch (IOException ignored) {
+                // ignore close error on previous client
+            }
+        }
+    }
+
+    private static CloseableHttpClient buildHttpClient(AppSettings cfg) {
         ConnectionConfig connectionConfig = ConnectionConfig.custom()
-                .setConnectTimeout(Timeout.ofSeconds(HttpRequestData.DEFAULT_CONNECT_TIMEOUT_SECONDS))
-                .setSocketTimeout(Timeout.ofSeconds(HttpRequestData.DEFAULT_RESPONSE_TIMEOUT_SECONDS))
+                .setConnectTimeout(Timeout.ofSeconds(cfg.connectTimeoutSeconds()))
+                .setSocketTimeout(Timeout.ofSeconds(cfg.responseTimeoutSeconds()))
                 .setValidateAfterInactivity(TimeValue.ofSeconds(10))
                 .build();
 
-        PoolingHttpClientConnectionManager connectionManager = PoolingHttpClientConnectionManagerBuilder.create()
+        PoolingHttpClientConnectionManagerBuilder cmBuilder = PoolingHttpClientConnectionManagerBuilder.create()
                 .setDefaultConnectionConfig(connectionConfig)
                 .setMaxConnTotal(50)
-                .setMaxConnPerRoute(20)
-                .build();
+                .setMaxConnPerRoute(20);
 
-        this.httpClient = HttpClients.custom()
+        if (cfg.trustAllSsl()) {
+            try {
+                SSLContext sslContext = SSLContexts.custom()
+                        .loadTrustMaterial(null, (chain, authType) -> true)
+                        .build();
+                SSLConnectionSocketFactory sslFactory = SSLConnectionSocketFactoryBuilder.create()
+                        .setSslContext(sslContext)
+                        .setHostnameVerifier(NoopHostnameVerifier.INSTANCE)
+                        .build();
+                cmBuilder.setSSLSocketFactory(sslFactory);
+            } catch (Exception ex) {
+                throw new IllegalStateException("Gagal membuat SSLContext trust-all", ex);
+            }
+        }
+
+        PoolingHttpClientConnectionManager connectionManager = cmBuilder.build();
+
+        HttpClientBuilder clientBuilder = HttpClients.custom()
                 .setConnectionManager(connectionManager)
                 .evictExpiredConnections()
-                .evictIdleConnections(TimeValue.ofMinutes(1))
-                .build();
+                .evictIdleConnections(TimeValue.ofMinutes(1));
+
+        if (cfg.proxyEnabled() && !cfg.proxyHost().isBlank()) {
+            clientBuilder.setProxy(new HttpHost("http", cfg.proxyHost(), cfg.proxyPort()));
+        }
+
+        return clientBuilder.build();
     }
 
     public RequestExecution prepare(HttpRequestData data) throws URISyntaxException {
+        AppSettings cfg = this.settings;
         URI uri = buildUri(data.url(), data.queryParams());
         HttpUriRequestBase request = new HttpUriRequestBase(data.method().name(), uri);
 
+        int responseTimeout = data.responseTimeoutSeconds() > 0
+                ? data.responseTimeoutSeconds()
+                : cfg.responseTimeoutSeconds();
+
         RequestConfig config = RequestConfig.custom()
                 .setConnectionRequestTimeout(Timeout.ofSeconds(5))
-                .setResponseTimeout(Timeout.ofSeconds(Math.max(1, data.responseTimeoutSeconds())))
-                .setRedirectsEnabled(data.followRedirects())
+                .setResponseTimeout(Timeout.ofSeconds(Math.max(1, responseTimeout)))
+                .setRedirectsEnabled(cfg.followRedirects() && data.followRedirects())
                 .build();
         request.setConfig(config);
 
@@ -80,7 +141,7 @@ public class CoreRequestEngine implements Closeable {
             attachBody(request, data);
         }
 
-        return new RequestExecution(httpClient, request);
+        return new RequestExecution(this.httpClient, request, cfg.maxPreviewBytes());
     }
 
     private URI buildUri(String rawUrl, List<KeyValuePair> queryParams) throws URISyntaxException {
@@ -158,16 +219,20 @@ public class CoreRequestEngine implements Closeable {
 
     @Override
     public void close() throws IOException {
-        httpClient.close();
+        if (httpClient != null) {
+            httpClient.close();
+        }
     }
 
     public static final class RequestExecution {
         private final CloseableHttpClient client;
         private final HttpUriRequestBase request;
+        private final int maxPreviewBytes;
 
-        private RequestExecution(CloseableHttpClient client, HttpUriRequestBase request) {
+        private RequestExecution(CloseableHttpClient client, HttpUriRequestBase request, int maxPreviewBytes) {
             this.client = client;
             this.request = request;
+            this.maxPreviewBytes = Math.max(1024, maxPreviewBytes);
         }
 
         public HttpResponseData execute() throws IOException {
@@ -202,7 +267,7 @@ public class CoreRequestEngine implements Closeable {
                                 throw new InterruptedIOException("Request dibatalkan pengguna.");
                             }
                             totalBytes += read;
-                            int remaining = MAX_PREVIEW_BYTES - previewBuffer.size();
+                            int remaining = maxPreviewBytes - previewBuffer.size();
                             if (remaining > 0) {
                                 int toWrite = Math.min(read, remaining);
                                 previewBuffer.write(chunk, 0, toWrite);

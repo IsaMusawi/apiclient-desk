@@ -6,6 +6,7 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JDialog;
+import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -13,11 +14,15 @@ import javax.swing.JSpinner;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.border.EmptyBorder;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.io.File;
 
 public class SettingsDialog extends JDialog {
 
@@ -28,6 +33,8 @@ public class SettingsDialog extends JDialog {
     private final JSpinner maxPreviewMbSpinner;
     private final JCheckBox followRedirectsCheck;
     private final JCheckBox trustAllSslCheck;
+    private final JTextField customCaField;
+    private final JButton browseCaBtn;
     private final JCheckBox proxyEnabledCheck;
     private final JTextField proxyHostField;
     private final JSpinner proxyPortSpinner;
@@ -41,13 +48,19 @@ public class SettingsDialog extends JDialog {
         maxPreviewMbSpinner = new JSpinner(new SpinnerNumberModel(cfg.maxPreviewMb(), 1, 50, 1));
         followRedirectsCheck = new JCheckBox("Otomatis ikuti redirect (HTTP 3xx)", cfg.followRedirects());
         trustAllSslCheck = new JCheckBox("Izinkan self-signed SSL/TLS certificate (khusus dev lokal)", cfg.trustAllSsl());
+
+        customCaField = new JTextField(cfg.customCaCertPath(), 22);
+        customCaField.setToolTipText("Path ke 1 file .crt/.pem/.cer atau 1 folder berisi sertifikat CA");
+        browseCaBtn = new JButton("Browse...");
+        browseCaBtn.addActionListener(e -> chooseCustomCaPath());
+
         proxyEnabledCheck = new JCheckBox("Aktifkan HTTP Proxy", cfg.proxyEnabled());
         proxyHostField = new JTextField(cfg.proxyHost(), 20);
         proxyPortSpinner = new JSpinner(new SpinnerNumberModel(cfg.proxyPort(), 1, 65535, 1));
 
         buildLayout();
         pack();
-        setMinimumSize(new java.awt.Dimension(460, 340));
+        setMinimumSize(new Dimension(520, 390));
         setLocationRelativeTo(owner);
     }
 
@@ -68,6 +81,16 @@ public class SettingsDialog extends JDialog {
 
         addFullRow(form, r++, followRedirectsCheck);
         addFullRow(form, r++, trustAllSslCheck);
+
+        JPanel caPanel = new JPanel(new BorderLayout(6, 0));
+        caPanel.add(customCaField, BorderLayout.CENTER);
+        caPanel.add(browseCaBtn, BorderLayout.EAST);
+        addRow(form, r++, "Custom CA (.crt/.pem/Folder):", caPanel);
+
+        JLabel caHint = new JLabel("Pilih 1 file sertifikat CA atau 1 folder berisi beberapa file CA (.crt/.pem/.cer).");
+        caHint.setForeground(new Color(140, 145, 155));
+        addFullRow(form, r++, caHint);
+
         addFullRow(form, r++, proxyEnabledCheck);
         addRow(form, r++, "Proxy Host:", proxyHostField);
         addRow(form, r++, "Proxy Port:", proxyPortSpinner);
@@ -80,6 +103,14 @@ public class SettingsDialog extends JDialog {
         proxyEnabledCheck.addActionListener(e -> syncProxyFields.run());
         syncProxyFields.run();
 
+        Runnable syncCaFields = () -> {
+            boolean trustAll = trustAllSslCheck.isSelected();
+            customCaField.setEnabled(!trustAll);
+            browseCaBtn.setEnabled(!trustAll);
+        };
+        trustAllSslCheck.addActionListener(e -> syncCaFields.run());
+        syncCaFields.run();
+
         JButton resetBtn = new JButton("Reset Default");
         resetBtn.addActionListener(e -> {
             AppSettings d = AppSettings.defaults();
@@ -88,10 +119,12 @@ public class SettingsDialog extends JDialog {
             maxPreviewMbSpinner.setValue(d.maxPreviewMb());
             followRedirectsCheck.setSelected(d.followRedirects());
             trustAllSslCheck.setSelected(d.trustAllSsl());
+            customCaField.setText(d.customCaCertPath());
             proxyEnabledCheck.setSelected(d.proxyEnabled());
             proxyHostField.setText(d.proxyHost());
             proxyPortSpinner.setValue(d.proxyPort());
             syncProxyFields.run();
+            syncCaFields.run();
         });
 
         JButton cancelBtn = new JButton("Batal");
@@ -104,6 +137,7 @@ public class SettingsDialog extends JDialog {
                     (Integer) responseTimeoutSpinner.getValue(),
                     followRedirectsCheck.isSelected(),
                     trustAllSslCheck.isSelected(),
+                    customCaField.getText(),
                     proxyEnabledCheck.isSelected(),
                     proxyHostField.getText(),
                     (Integer) proxyPortSpinner.getValue(),
@@ -122,6 +156,30 @@ public class SettingsDialog extends JDialog {
         root.add(form, BorderLayout.CENTER);
         root.add(buttons, BorderLayout.SOUTH);
         setContentPane(root);
+    }
+
+    private void chooseCustomCaPath() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Pilih File Sertifikat CA atau Folder");
+        chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
+        chooser.setMultiSelectionEnabled(false);
+        chooser.setFileFilter(new FileNameExtensionFilter(
+                "Certificate (*.crt, *.pem, *.cer)", "crt", "pem", "cer"));
+
+        String currentText = customCaField.getText().trim();
+        if (!currentText.isEmpty()) {
+            File f = new File(currentText);
+            if (f.exists()) {
+                chooser.setCurrentDirectory(f.isDirectory() ? f : f.getParentFile());
+            } else if (f.getParentFile() != null && f.getParentFile().exists()) {
+                chooser.setCurrentDirectory(f.getParentFile());
+            }
+        }
+
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION
+                && chooser.getSelectedFile() != null) {
+            customCaField.setText(chooser.getSelectedFile().getAbsolutePath());
+        }
     }
 
     private static void addRow(JPanel panel, int row, String label, java.awt.Component comp) {

@@ -39,6 +39,6 @@ if %JMAJOR% LSS 21 (
     exit /b 1
 )
 
-set "JVM_OPTS=-Xms128m -Xmx2g -XX:+UseZGC -XX:+ZGenerational -Dfile.encoding=UTF-8"
+set "JVM_OPTS=-Xms128m -Xmx2g -XX:+UseZGC -XX:+ZGenerational -Dfile.encoding=UTF-8 %APICLIENT_JVM_OPTS%"
 start "" "%JAVA_BIN%" %JVM_OPTS% -jar "%~dp0app.jar"
 exit /b 0

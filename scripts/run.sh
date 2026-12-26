@@ -20,4 +20,6 @@ else
     exit 1
 fi
 
-exec "$JAVA_BIN" -Xms128m -Xmx2g -XX:+UseZGC -XX:+ZGenerational -Dfile.encoding=UTF-8 -jar "$BASE_DIR/app.jar"
+EXTRA_JVM_OPTS="${APICLIENT_JVM_OPTS:-}"
+# shellcheck disable=SC2086
+exec "$JAVA_BIN" -Xms128m -Xmx2g -XX:+UseZGC -XX:+ZGenerational -Dfile.encoding=UTF-8 $EXTRA_JVM_OPTS -jar "$BASE_DIR/app.jar"

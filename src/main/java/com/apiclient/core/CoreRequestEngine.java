@@ -27,6 +27,17 @@ import org.apache.hc.core5.ssl.SSLContexts;
 import org.apache.hc.core5.util.TimeValue;
 import org.apache.hc.core5.util.Timeout;
 
+import java.io.BufferedInputStream;
+import java.nio.file.Files; 
+import java.nio.file.Path; 
+import java.security.KeyStore;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
+import javax.net.ssl.TrustManagerFactory;
+import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
+import org.apache.hc.client5.http.ssl.HostnameVerificationPolicy; 
+import org.apache.hc.core5.ssl.SSLContexts;
+
 import javax.net.ssl.SSLContext;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -86,7 +97,7 @@ public class CoreRequestEngine implements Closeable {
                 .setMaxConnTotal(50)
                 .setMaxConnPerRoute(20);
 
-        if (cfg.trustAllSsl()) {
+                if (cfg.trustAllSsl()) {
             try {
                 SSLContext sslContext = SSLContexts.custom()
                         .loadTrustMaterial(null, (chain, authType) -> true)
@@ -99,6 +110,14 @@ public class CoreRequestEngine implements Closeable {
                 cmBuilder.setTlsSocketStrategy(tlsStrategy);
             } catch (Exception ex) {
                 throw new IllegalStateException("Gagal membuat SSLContext trust-all", ex);
+            }
+        } else if (!cfg.customCaCertPath().isBlank()) {
+            try {
+                SSLContext sslContext = buildSslContextWithCustomCa(cfg.customCaCertPath());
+                DefaultClientTlsStrategy tlsStrategy = new DefaultClientTlsStrategy(sslContext);
+                cmBuilder.setTlsSocketStrategy(tlsStrategy);
+            } catch (Exception ex) {
+                throw new IllegalStateException("Gagal memuat Custom CA Certificate: " + cfg.customCaCertPath(), ex);
             }
         }
 
@@ -114,6 +133,67 @@ public class CoreRequestEngine implements Closeable {
         }
 
         return clientBuilder.build();
+    }
+
+    private static SSLContext buildSslContextWithCustomCa(String caPathStr) throws Exception {
+        KeyStore trustStore = KeyStore.getInstance(KeyStore.getDefaultType());
+        Path defaultTrustStore = Path.of(System.getProperty("java.home"), "lib", "security", "cacerts");
+        if (Files.isRegularFile(defaultTrustStore)) {
+            try (InputStream in = new BufferedInputStream(Files.newInputStream(defaultTrustStore))) {
+                trustStore.load(in, "changeit".toCharArray());
+            }
+        } else {
+            trustStore.load(null, null);
+        }
+
+        CertificateFactory cf = CertificateFactory.getInstance("X.509");
+        int idx = 0;
+
+        // Mendukung input 1 file, folder, atau banyak path dipisah ';'
+        for (String rawEntry : caPathStr.split("[;,]")) {
+            String trimmed = rawEntry.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            Path p = Path.of(trimmed);
+            if (Files.isDirectory(p)) {
+                try (java.util.stream.Stream<Path> stream = Files.list(p)) {
+                    for (Path file : stream.toList()) {
+                        String name = file.getFileName().toString().toLowerCase();
+                        if (Files.isRegularFile(file)
+                                && (name.endsWith(".cer") || name.endsWith(".crt") || name.endsWith(".pem"))) {
+                            idx = loadCertsIntoKeyStore(cf, trustStore, file, idx);
+                        }
+                    }
+                }
+            } else if (Files.isRegularFile(p)) {
+                idx = loadCertsIntoKeyStore(cf, trustStore, p, idx);
+            } else {
+                throw new IOException("File atau folder CA tidak ditemukan: " + p);
+            }
+        }
+
+        if (idx == 0) {
+            throw new IOException("Tidak ada sertifikat X.509 valid yang ditemukan di: " + caPathStr);
+        }
+
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init(trustStore);
+
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(null, tmf.getTrustManagers(), null);
+        return ctx;
+    }
+
+    private static int loadCertsIntoKeyStore(CertificateFactory cf, KeyStore trustStore, Path file, int startIdx)
+            throws Exception {
+        int idx = startIdx;
+        try (InputStream caIn = new BufferedInputStream(Files.newInputStream(file))) {
+            for (Certificate cert : cf.generateCertificates(caIn)) {
+                trustStore.setCertificateEntry("custom-ca-" + (idx++), cert);
+            }
+        }
+        return idx;
     }
 
     public RequestExecution prepare(HttpRequestData data) throws URISyntaxException {

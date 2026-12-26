@@ -19,6 +19,7 @@ public record AppSettings(
         int responseTimeoutSeconds,
         boolean followRedirects,
         boolean trustAllSsl,
+        String customCaCertPath,
         boolean proxyEnabled,
         String proxyHost,
         int proxyPort,
@@ -32,6 +33,7 @@ public record AppSettings(
     public AppSettings {
         connectTimeoutSeconds = Math.max(1, Math.min(connectTimeoutSeconds, 300));
         responseTimeoutSeconds = Math.max(1, Math.min(responseTimeoutSeconds, 600));
+        customCaCertPath = customCaCertPath == null ? "" : customCaCertPath.trim();
         proxyHost = proxyHost == null ? "" : proxyHost.trim();
         proxyPort = (proxyPort <= 0 || proxyPort > 65535) ? 8080 : proxyPort;
         maxPreviewMb = Math.max(1, Math.min(maxPreviewMb, 50));
@@ -43,6 +45,7 @@ public record AppSettings(
                 HttpRequestData.DEFAULT_RESPONSE_TIMEOUT_SECONDS,
                 true,
                 false,
+                "",
                 false,
                 "",
                 8080,

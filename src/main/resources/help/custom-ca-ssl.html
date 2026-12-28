@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="id">
+<body style="font-family: Sans-Serif; font-size: 12px; padding: 10px;">
+  <h2 style="margin-top: 0;">Panduan Custom CA Certificate (SSL/TLS)</h2>
+  <p>Jika muncul error <code>PKIX path building failed: unable to find valid certification path to requested target</code> saat mengirim request ke server internal atau jaringan kantor yang memakai <b>Custom CA</b>, gunakan fitur <b>Custom CA (.crt/.pem/Folder)</b> agar koneksi HTTPS tetap terverifikasi dengan aman tanpa mematikan validasi SSL.</p>
+
+  <h3>Kapan Menggunakan Custom CA?</h3>
+  <ul>
+    <li><b>Custom CA (disarankan):</b> untuk server internal/staging perusahaan yang memiliki file sertifikat CA (<code>.cer</code>, <code>.crt</code>, atau <code>.pem</code>). Validasi sertifikat dan nama host tetap aktif.</li>
+    <li><b>Izinkan self-signed SSL/TLS certificate (khusus dev lokal):</b> hanya untuk pengujian sementara di lingkungan lokal. Jangan dibiarkan aktif untuk URL non-lokal karena menonaktifkan pemeriksaan sertifikat dan hostname untuk semua request.</li>
+  </ul>
+
+  <h3>Langkah 1: Siapkan File Sertifikat CA</h3>
+  <ul>
+    <li><b>Jika hanya 1 file CA:</b> simpan file <code>.cer</code>, <code>.crt</code>, atau <code>.pem</code> di folder yang mudah diakses.</li>
+    <li><b>Jika ada beberapa file CA (mis. Root CA + Intermediate CA):</b> kumpulkan seluruh file sertifikat tersebut (<code>.cer</code>, <code>.crt</code>, atau <code>.pem</code>) ke dalam <b>1 folder khusus</b>.</li>
+  </ul>
+
+  <h3>Langkah 2: Atur di Menu Settings</h3>
+  <ol>
+    <li>Buka menu <b>Tools &rarr; Settings...</b>.</li>
+    <li>Pastikan centang <b>Izinkan self-signed SSL/TLS certificate (khusus dev lokal)</b> dalam keadaan <b>mati (unchecked)</b>.</li>
+    <li>Pada baris <b>Custom CA (.crt/.pem/Folder):</b>, klik tombol <b>Browse...</b>.</li>
+    <li>Pilih <b>1 file sertifikat</b> atau <b>1 folder</b> yang berisi file-file CA Anda (pemilihan multi-file dinonaktifkan agar lebih stabil).</li>
+    <li>Klik <b>Simpan</b>. Pengaturan langsung diterapkan dan tersimpan otomatis di <code>app-settings.json</code>.</li>
+  </ol>
+
+  <h3>Langkah 3: Uji Koneksi HTTPS</h3>
+  <ol>
+    <li>Kembali ke tab request server internal Anda.</li>
+    <li>Tekan <b>Send</b> (<code>Ctrl+Enter</code>).</li>
+    <li>Pastikan error <code>PKIX path building failed</code> sudah hilang dan response diterima normal.</li>
+  </ol>
+
+  <h3>Tips &amp; Troubleshooting</h3>
+  <ul>
+    <li><b>Rantai sertifikat kurang lengkap:</b> jika masih muncul error <code>PKIX</code> saat memilih 1 file saja, pastikan file <b>Root CA</b> dan <b>Intermediate CA</b> sama-sama berada di dalam folder yang dipilih.</li>
+    <li><b>Kembali ke pengaturan awal:</b> klik <b>Reset Default</b> di dialog Settings untuk mengosongkan path Custom CA.</li>
+  </ul>
+</body>
+</html>

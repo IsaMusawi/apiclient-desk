@@ -7,7 +7,7 @@
 
     <groupId>com.apiclient</groupId>
     <artifactId>apiclient</artifactId>
-    <version>0.1.0</version>
+    <version>1.0.0</version>
     <packaging>jar</packaging>
 
     <name>Desktop API Client &amp; Stress Tester</name>
@@ -26,7 +26,7 @@
         <target.jdk.home>${java.home}</target.jdk.home>
         <jlink.executable>${target.jdk.home}/bin/jlink</jlink.executable>
         <jlink.output.dir>${project.build.directory}/jre</jlink.output.dir>
-        <jlink.modules>java.base,java.desktop,java.sql,java.naming,java.logging,java.management,java.xml,jdk.crypto.ec,jdk.charsets,jdk.net</jlink.modules>
+        <jlink.modules>java.base,java.desktop,java.sql,java.naming,java.logging,java.management,java.xml,jdk.crypto.ec,jdk.charsets,jdk.net,jdk.crypto.mscapi</jlink.modules>
 
         <!-- Versi Dependensi -->
         <flatlaf.version>3.8</flatlaf.version>

@@ -1,0 +1,12 @@
+[
+  {
+    "id": "chaining-login",
+    "title": "Chaining: Login & Token",
+    "file": "chaining-login.html"
+  },
+  {
+    "id": "custom-ca-ssl",
+    "title": "SSL/TLS: Custom CA Certificate",
+    "file": "custom-ca-ssl.html"
+  }
+]

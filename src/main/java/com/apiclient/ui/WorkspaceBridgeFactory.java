@@ -297,6 +297,124 @@ public final class WorkspaceBridgeFactory {
                     log.warn("Gagal menyimpan global environment", ex);
                 }
             }
+
+            @Override
+            public void renameCollection(String collectionId, String newName) {
+                ApiCollection col = findCollection(collectionId);
+                if (col == null || newName == null || newName.isBlank()) {
+                    return;
+                }
+                ApiCollection updated = new ApiCollection(
+                        col.schemaVersion(),
+                        col.id(),
+                        newName.trim(),
+                        col.folders(),
+                        col.requests(),
+                        System.currentTimeMillis()
+                );
+                saveCollectionQuietly(updated);
+            }
+
+            @Override
+            public FolderItem renameFolder(String collectionId, String folderId, String newName) {
+                ApiCollection col = findCollection(collectionId);
+                if (col == null || folderId == null || newName == null || newName.isBlank()) {
+                    return null;
+                }
+                ApiCollection updated = CollectionRepository.renameFolder(col, folderId, newName.trim());
+                saveCollectionQuietly(updated);
+                for (FolderItem f : listFolders(collectionId)) {
+                    if (folderId.equals(f.id())) {
+                        return f;
+                    }
+                }
+                return null;
+            }
+
+            @Override
+            public SavedRequest renameRequest(String collectionId, String folderId, String requestId, String newName) {
+                ApiCollection col = findCollection(collectionId);
+                if (col == null || requestId == null || newName == null || newName.isBlank()) {
+                    return null;
+                }
+                SavedRequest existing = findRequestRecursive(col.requests(), col.folders(), requestId);
+                if (existing == null) {
+                    return null;
+                }
+                SavedRequest renamed = SavedRequest.fromRequestData(
+                        existing.id(),
+                        newName.trim(),
+                        toRequestDataFromSaved(existing)
+                );
+                ApiCollection updated = CollectionRepository.upsertRequest(col, folderId, renamed);
+                saveCollectionQuietly(updated);
+                return renamed;
+            }
+
+            @Override
+            public SavedRequest moveRequest(String collectionId, String fromFolderId, String toFolderId, String requestId) {
+                ApiCollection col = findCollection(collectionId);
+                if (col == null || requestId == null) {
+                    return null;
+                }
+                SavedRequest existing = findRequestRecursive(col.requests(), col.folders(), requestId);
+                if (existing == null) {
+                    return null;
+                }
+                ApiCollection removed = CollectionRepository.deleteRequest(col, requestId);
+                ApiCollection moved = CollectionRepository.upsertRequest(removed, toFolderId, existing);
+                saveCollectionQuietly(moved);
+                return existing;
+            }
+
+            @Override
+            public void close() {
+                if (historyRepo != null) {
+                    try {
+                        historyRepo.close();
+                    } catch (Exception ex) {
+                        log.warn("Gagal menutup HistoryRepository", ex);
+                    }
+                }
+            }
+
+            private static SavedRequest findRequestRecursive(
+                    List<SavedRequest> rootReqs,
+                    List<CollectionFolder> folders,
+                    String requestId
+            ) {
+                if (rootReqs != null) {
+                    for (SavedRequest r : rootReqs) {
+                        if (requestId.equals(r.id())) {
+                            return r;
+                        }
+                    }
+                }
+                if (folders != null) {
+                    for (CollectionFolder f : folders) {
+                        SavedRequest found = findRequestRecursive(f.requests(), f.folders(), requestId);
+                        if (found != null) {
+                            return found;
+                        }
+                    }
+                }
+                return null;
+            }
+
+            private static com.apiclient.core.HttpRequestData toRequestDataFromSaved(SavedRequest req) {
+                return new com.apiclient.core.HttpRequestData(
+                        req.method(),
+                        req.url(),
+                        req.queryParams(),
+                        req.headers(),
+                        req.bodyType(),
+                        req.rawBody(),
+                        req.formFields(),
+                        com.apiclient.core.HttpRequestData.DEFAULT_CONNECT_TIMEOUT_SECONDS,
+                        com.apiclient.core.HttpRequestData.DEFAULT_RESPONSE_TIMEOUT_SECONDS,
+                        true
+                );
+            }
         };
     }
 }
